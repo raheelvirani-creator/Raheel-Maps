@@ -506,6 +506,8 @@ $('#f').onsubmit=async e=>{
   let cut=-1;toks.forEach((t,i)=>{if(i>1&&TYPE.test(t))cut=i});if(cut>0){typed=true;toks=toks.slice(0,cut+1)}
   const k=toks.filter((t,i)=>i===0||!SKIP.test(t));if(k.length>1)toks=k}
  box.innerHTML='<p>Searching…</p>';
+ // A slow county gets 8 seconds, then the others are shown without it.
+ const inTime=p=>Promise.race([p,new Promise((_,no)=>setTimeout(()=>no(new Error('slow')),8000))]);
  const search=toks=>Promise.allSettled(COUNTIES.map(c=>{
   const f=isPid?c.pid:isAddr?c.addr:c.owner;if(!f)return Promise.resolve([]);
   const num=isAddr&&c.house?toks[0]:'',tk=num?toks.slice(1):toks;if(!tk.length)return Promise.resolve([]);
@@ -517,7 +519,7 @@ $('#f').onsubmit=async e=>{
   const find=async()=>{
    if(num&&/^\d+$/.test(num))for(const v of [`'${num}'`,num]){try{const j=await q(c,{where:`${where} AND ${c.house} = ${v}`,outFields:'*',resultRecordCount:15});if((j.features||[]).length)return j;break}catch(e){}}
    return q(c,{where,outFields:'*',resultRecordCount:num?300:isAddr?40:15})};
-  return find().then(j=>{let fs=j.features||[];
+  return inTime(find()).then(j=>{let fs=j.features||[];
    if(num){fs=fs.filter(x=>{const o=LC(x.properties||{});return clean(o[c.house.toLowerCase()])===num}).slice(0,15)}
    return fs.map(f=>({c,f}))});
  }));
