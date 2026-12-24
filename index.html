@@ -54,6 +54,9 @@ body{background:var(--bg);color:var(--ink);font:16px/1.5 "Hanken Grotesk",system
 .sheet h2{font-size:22px;line-height:1.15;margin:10px 0 2px;text-wrap:balance}
 .sheet .own{font-size:17px;font-weight:500;margin:0}
 .sheet .mail{color:var(--mut);font-size:14px;margin:0 0 12px}
+
+.photo:not([hidden]){height:210px;border-radius:12px;overflow:hidden;margin:0 0 8px;background:var(--line);z-index:0}
+.sv{display:flex;align-items:center;justify-content:center;width:100%;box-shadow:none;text-decoration:none;margin:0 0 14px}
 dl.kv{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px 16px;margin:0 0 14px}
 dl.kv div{border-top:1px solid var(--line);padding-top:6px}
 dl.kv dt{font-size:13px;color:var(--mut)}dl.kv dd{margin:0;font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -426,7 +429,18 @@ function phoneForm(n,ll){
  $('#pgo').onclick=()=>run($('#pgo'),'Look up phone',{address:clean($('#pst').value),city:clean($('#pcity').value),state:'GA',zip:clean($('#pzip').value)},false);
  $('#ngo').onclick=()=>run($('#ngo'),'Look up this person',{first_name:clean($('#nfn').value),last_name:clean($('#nln').value),address:clean($('#nst').value),city:clean($('#ncity').value),state:clean($('#nstate').value).toUpperCase()||'GA',zip:clean($('#nzip').value)},true);
 }
+// Close-up aerial photo of the chosen parcel, drawn as a small fixed map with the lot outlined.
+let mini=null;
+const dropPhoto=()=>{if(mini){mini.remove();mini=null}};
+function photo(bounds,feat){
+ mini=L.map('photo',{zoomControl:false,dragging:false,touchZoom:false,scrollWheelZoom:false,doubleClickZoom:false,boxZoom:false,keyboard:false,tap:false,zoomSnap:.25,fadeAnimation:false,zoomAnimation:false});
+ mini.attributionControl.setPrefix(false);
+ mini.fitBounds(bounds,{padding:[14,14],maxZoom:20});
+ L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxNativeZoom:19,maxZoom:21,attribution:'Imagery &copy; Esri'}).addTo(mini);
+ L.geoJSON(feat,{interactive:false,style:{color:'#ffe600',weight:3,opacity:1,fill:false}}).addTo(mini);
+}
 function show(c,feat){
+ dropPhoto();
  pick.clearLayers().addData(feat);const n=c.norm(feat.properties||{});
  const kv=n.kv.filter(([,v])=>clean(v)!=='');
  const raw=Object.entries(feat.properties||{}).filter(([k,v])=>clean(v)!==''&&!/shape|objectid|^_/i.test(k));
@@ -436,6 +450,8 @@ function show(c,feat){
  <h2>${esc(clean(n.addr)||'No street address on file')}</h2>
  <p class="own">${esc(clean(n.owner)||'Owner not listed')}</p>
  <p class="mail">${n.mail?'Mails to '+esc(n.mail):''}</p>
+ <div class="photo" id="photo" role="img" aria-label="Aerial photo of this property"></div>
+ <a class="btn sv" href="https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${ll.lat.toFixed(6)},${ll.lng.toFixed(6)}" target="_blank" rel="noopener">See the front in Street View</a>
  <dl class="kv"><div><dt>Parcel ID</dt><dd>${esc(clean(n.pid))}</dd></div>${kv.map(([k,v])=>`<div><dt>${esc(k)}</dt><dd title="${esc(clean(v))}">${esc(clean(v))}</dd></div>`).join('')}</dl>
  <div class="acts"><button class="btn" id="cp">Copy parcel ID</button><a class="btn ghost" href="https://www.google.com/maps/search/?api=1&query=${ll.lat.toFixed(6)},${ll.lng.toFixed(6)}" target="_blank" rel="noopener">Directions</a>${link}</div>
  <div class="ph" id="ph"><button class="btn ghost" id="phbtn">Find owner phone</button></div>
@@ -444,10 +460,11 @@ function show(c,feat){
  $('#phbtn').onclick=()=>phoneForm(n,ll);
  if(n.st&&cacheGet(store.get(pkey(n))))$('#phbtn').textContent='Show saved owner phone (no charge)';
  $('#cp').onclick=async e=>{try{await navigator.clipboard.writeText(clean(n.pid));e.target.textContent='Copied'}catch(x){e.target.textContent=clean(n.pid)}};
- $('#sheet').classList.add('on');
+ $('#sheet').classList.add('on');$('#sheet').scrollTop=0;
+ try{photo(pick.getBounds(),feat)}catch(e){$('#photo').hidden=true}
  if(innerWidth<900){const y=map.latLngToContainerPoint(ll).y,t=Math.round(innerHeight*.22);if(y>innerHeight*.36)map.panBy([0,y-t])}
 }
-function msg(t){$('#det').innerHTML=`<p class="note" style="font-size:15px;color:var(--ink)">${esc(t)}</p>`;$('#sheet').classList.add('on')}
+function msg(t){dropPhoto();$('#det').innerHTML=`<p class="note" style="font-size:15px;color:var(--ink)">${esc(t)}</p>`;$('#sheet').classList.add('on')}
 $('#x').onclick=()=>{$('#sheet').classList.remove('on');pick.clearLayers()};
 
 async function at(p){
