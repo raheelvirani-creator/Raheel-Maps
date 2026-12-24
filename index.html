@@ -148,7 +148,7 @@ const tidy=v=>clean(v).replace(/^[,\s]+|[,\s]+$/g,'');
 const fld=(o,f)=>Array.isArray(f)?f.map(x=>tidy(o[x.toLowerCase()])).filter(Boolean).join(' '):f?tidy(o[f.toLowerCase()]):'';
 // Generic county from a field map. Field names are matched without regard to case.
 function G(name,url,bb,F){
- return {name,url,bb,where:F.where,src:F.src,pid:F.pid,owner:Array.isArray(F.owner)?F.owner[0]:F.owner,
+ return {name,url,bb,city:F.city,where:F.where,src:F.src,pid:F.pid,owner:Array.isArray(F.owner)?F.owner[0]:F.owner,
   addr:F.street?F.street:Array.isArray(F.addr)?null:F.addr,house:F.house||null,
   norm:a=>{const o=LC(a);
    const st=F.house?[fld(o,F.house),fld(o,F.streetParts||F.street)].filter(Boolean).join(' '):fld(o,F.addr);
@@ -169,12 +169,12 @@ const COUNTIES=[
    kv:[['Acreage',acres(a.LandAcres)],['Land use code',a.LUCode],['Class',a.ClassCode],['Living units',a.LivUnits],['Tax district',a.TaxDist],['Tax year',a.TaxYear],['Subdivision',a.Subdiv]],
    link:['Fulton assessor site','https://www.fultoncountyga.gov/boardofassessors'],note:'Fulton’s free data has no values or sales. Copy the parcel ID into the assessor’s property search for those.'})},
  {name:'Clayton',url:'https://gis.claytoncountyga.gov/server/rest/services/TaxAssessor/Parcels/MapServer/0',bb:[-84.47,33.34,-84.27,33.66],
-  addr:'SITEADDRES',owner:'OWNERNME',pid:'PARCELID',
+  addr:'SITEADDRES',city:'SITECITY',owner:'OWNERNME',pid:'PARCELID',
   norm:a=>({pid:a.PARCELID,st:a.SITEADDRES,city:a.SITECITY,zip:a.SITEZIP5,addr:[a.SITEADDRES,a.SITECITY].map(clean).filter(Boolean).join(', '),owner:a.OWNERNME,mail:[a.PSTLADDRES,a.PSTLCITY,a.PSTLSTATE,a.PSTLZIP5].map(clean).filter(Boolean).join(', '),
    kv:[['Acreage',acres(a.ACERAGE)],['Appraised value',money(a.APPRVAL)],['Assessed value',money(a.ASSESSVAL)],['Last sale',ymd(a.SALEDATE)],['Sale price',money(a.SALEPRICE)],['Year built',clean(a.YEARBUILT)==='0'?'':a.YEARBUILT],['Square feet',Number(a.SQRFT)>0?Number(a.SQRFT).toLocaleString():''],['Land use',a.LANDUSED],['Zoning',a.ZONE],['Deed book/page',a.CURRENTDEEDBOOK?a.CURRENTDEEDBOOK+' / '+a.CURRENTDEEDPAGE:''],['Flood plain',a.FLOODPLAIN],['Tax delinquent',a.DELINQUENT]],
    link:['Clayton property card',safeLink(a.PROPCARD,'publicaccess.claytoncountyga.gov')]})},
  {name:'DeKalb',url:'https://dcgis.dekalbcountyga.gov/mapping/rest/services/TaxParcels/MapServer/0',bb:[-84.36,33.60,-84.01,33.98],
-  addr:'SITEADDRESS',owner:'OWNERNME1',pid:'PARCELID',
+  addr:'SITEADDRESS',city:'CITY',owner:'OWNERNME1',pid:'PARCELID',
   norm:a=>({pid:a.PARCELID,st:[a.ADDRESS_NUMBER,a.FULL_STREET_NAME].map(clean).filter(Boolean).join(' '),city:a.CITY,zip:a.ZIP,addr:a.SITEADDRESS,owner:[a.OWNERNME1,a.OWNERNME2].map(clean).filter(Boolean).join(' & '),mail:[a.PSTLADDRESS,a.PSTLCITYSTATEZIP].map(clean).filter(Boolean).join(', '),
    kv:[['Acreage',acres(a.ACREAGE)],['Appraised value',money(a.TOTAPR1)],['Assessed value',money(a.CNTASSDVAL)],['Class',a.CLASSDSCRP],['Zoning',a.ZONING],['Land use',a.LANDUSE],['Tax district',a.CVTTXDSCRP],['Frontage',a.FRONTAGE]],
    link:null})},
@@ -470,21 +470,35 @@ $('#f').onsubmit=async e=>{
  const isAddr=looksAddr||!isPid&&/^\d+\s+\D/.test(raw);
  const SKIP=/^(N|S|E|W|NE|NW|SE|SW|NORTH|SOUTH|EAST|WEST|AVE|AVENUE|ST|STREET|RD|ROAD|DR|DRIVE|LN|LANE|CT|COURT|BLVD|PKWY|PARKWAY|HWY|WAY|CIR|CIRCLE|PL|PLACE|TRL|TRAIL|TER|PLZ)$/;
  let toks=(isAddr?raw.split(',')[0]:raw).toUpperCase().replace(/[%_'"\\]/g,' ').split(/[\s,.#]+/).filter(Boolean);
- if(isAddr){const k=toks.filter((t,i)=>i===0||!SKIP.test(t));if(k.length>1)toks=k}
+ let typed=false; // true once a street type shows where the street name ends
+ if(isAddr){
+  // Drop the ZIP, the state and, when a street type like Trail or Rd is typed, the city after it.
+  if(toks.length>2&&/^\d{5}$/.test(toks[toks.length-1]))toks.pop();
+  if(toks.length>2&&/^(GA|GEORGIA)$/.test(toks[toks.length-1]))toks.pop();
+  const TYPE=/^(AVE|AVENUE|ST|STREET|RD|ROAD|DR|DRIVE|LN|LANE|CT|COURT|BLVD|BOULEVARD|PKWY|PARKWAY|WAY|CIR|CIRCLE|PL|PLACE|TRL|TRAIL|TER|TERRACE|PLZ|PLAZA|CV|COVE|TRCE|TRACE|XING|CROSSING)$/;
+  let cut=-1;toks.forEach((t,i)=>{if(i>1&&TYPE.test(t))cut=i});if(cut>0){typed=true;toks=toks.slice(0,cut+1)}
+  const k=toks.filter((t,i)=>i===0||!SKIP.test(t));if(k.length>1)toks=k}
  box.innerHTML='<p>Searching…</p>';
- const jobs=COUNTIES.map(c=>{
+ const search=toks=>Promise.allSettled(COUNTIES.map(c=>{
   const f=isPid?c.pid:isAddr?c.addr:c.owner;if(!f)return Promise.resolve([]);
   const num=isAddr&&c.house?toks[0]:'',tk=num?toks.slice(1):toks;if(!tk.length)return Promise.resolve([]);
-  const where=`UPPER(${f}) LIKE '%${tk.join('%')}%'`;
+  let where=`UPPER(${f}) LIKE '%${tk.join('%')}%'`;
+  // Without a street type the last word or two may be the city: 3510 Moye Duluth, or just 3510 Duluth.
+  if(isAddr&&!typed&&!num&&c.city)for(let n=1;n<=2&&toks.length-n>=1;n++){const a=toks.slice(0,-n);
+   where+=` OR (UPPER(${f}) LIKE '${a.length>1?'%'+a.join('%')+'%':a[0]+' %'}' AND UPPER(${c.city}) LIKE '${toks.slice(-n).join(' ')}%')`}
   // Counties with a separate house number: ask for that exact number first, as text and then as a number.
   const find=async()=>{
    if(num&&/^\d+$/.test(num))for(const v of [`'${num}'`,num]){try{const j=await q(c,{where:`${where} AND ${c.house} = ${v}`,outFields:'*',resultRecordCount:15});if((j.features||[]).length)return j;break}catch(e){}}
-   return q(c,{where,outFields:'*',resultRecordCount:num?300:15})};
+   return q(c,{where,outFields:'*',resultRecordCount:num?300:isAddr?40:15})};
   return find().then(j=>{let fs=j.features||[];
    if(num){fs=fs.filter(x=>{const o=LC(x.properties||{});return clean(o[c.house.toLowerCase()])===num}).slice(0,15)}
    return fs.map(f=>({c,f}))});
- });
- const out=await Promise.allSettled(jobs);const vb=map.getBounds();const hits=out.flatMap(r=>r.status==='fulfilled'?r.value:[]).filter((h,i,a)=>{const k=h.c.name+'|'+clean(h.c.norm(h.f.properties||{}).pid);return a.findIndex(x=>x.c.name+'|'+clean(x.c.norm(x.f.properties||{}).pid)===k)===i}).sort((x,y)=>inView(y.c,vb)-inView(x.c,vb));
+ }));
+ const any=o=>o.some(r=>r.status==='fulfilled'&&r.value.length);
+ let out=await search(toks);
+ // Some counties list no city, so if nothing matched try again without the last word or two.
+ if(isAddr&&!typed)for(let n=1;n<=2&&toks.length-n>=2&&!any(out);n++)out=await search(toks.slice(0,-n));
+ const vb=map.getBounds();const hits=out.flatMap(r=>r.status==='fulfilled'?r.value:[]).filter((h,i,a)=>{const k=h.c.name+'|'+clean(h.c.norm(h.f.properties||{}).pid);return a.findIndex(x=>x.c.name+'|'+clean(x.c.norm(x.f.properties||{}).pid)===k)===i}).sort((x,y)=>inView(y.c,vb)-inView(x.c,vb));
  const down=out.map((r,i)=>r.status==='rejected'?COUNTIES[i].name:null).filter(Boolean);
  window.__hits=hits;
  box.innerHTML=(hits.length?hits.slice(0,40).map((h,i)=>{const n=h.c.norm(h.f.properties||{});return `<button data-i="${i}">${esc(clean(n.addr)||clean(n.pid))}<small>${esc(clean(n.owner))} · ${esc(h.c.name)}</small></button>`}).join(''):`<p>Nothing matched. Try fewer words, like the house number and street name only. ${esc(ELSEWHERE)}</p>`)+(down.length?`<p>Not reachable right now: ${esc(down.join(', '))}.</p>`:'');
