@@ -12,20 +12,15 @@ The map works right away, with no password and with phone lookup off.
 
 ## Turn on the password and phone lookup (optional)
 
-You need a Cloudflare account and a Tracerfy account with credits.
+You need a free Cloudflare account, plus a Whitepages Pro API key or a Tracerfy account with credits. A regular Whitepages Premium login has no key; it works with the "Open on Whitepages" button instead. If both keys are set, Whitepages is used.
 
-1. In this folder on a computer with Node installed run `npx wrangler deploy` and note the Worker address it prints.
-2. In Cloudflare, open the Worker's Settings > Variables and Secrets and add the secrets `PASSCODE` (use a long one) and `TRACERFY_KEY`.
-3. In `wrangler.toml`, add this above the `[[durable_objects.bindings]]` line, with your own site, then deploy again:
+1. In Cloudflare, open Workers & Pages, choose to create a Worker by importing a repository, pick this repository and deploy. It reads `wrangler.toml`. (Or, on a computer with Node, run `npx wrangler deploy` in this folder.)
+2. In the Worker's Settings > Variables and Secrets, add the secrets `PASSCODE` (use a long one) and `WHITEPAGES_KEY` (or `TRACERFY_KEY`).
+3. If your site's address is different, change `ALLOWED_ORIGINS` in `wrangler.toml`. `DAILY_LOOKUPS` is the most lookups allowed per day.
+4. In `index.html`, find `const RELAYS={}` and put your site and Worker address in it:
 
-       [vars]
-       ALLOWED_ORIGINS = "https://yourname.github.io"
-       DAILY_LOOKUPS = "50"
+       const RELAYS={'https://raheelvirani-creator.github.io':'https://raheel-maps.your-account.workers.dev'};
 
-4. In `index.html`, find `const RELAYS={}` and put your site and Worker address in it, then upload the changed file:
-
-       const RELAYS={'https://yourname.github.io':'https://raheel-maps.your-account.workers.dev'};
-
-Never put the password or the Tracerfy key in these files.
+Never put the password or any key in these files.
 
 The password hides the map screen and protects phone lookups. The parcel data itself is public. After 10 wrong passwords, a connection has to wait 15 minutes. Lookups stop at the daily limit (50 unless changed) and start again at midnight Eastern.

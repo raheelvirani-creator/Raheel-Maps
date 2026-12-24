@@ -358,6 +358,14 @@ const cacheGet=k=>{try{return JSON.parse(localStorage.getItem(k)||'null')}catch(
 const cacheSet=(k,j)=>{try{localStorage.setItem(k,JSON.stringify({t:Date.now(),j}));let ix=JSON.parse(localStorage.getItem(CACHE_IX)||'[]').filter(x=>x!==k);ix.push(k);while(ix.length>300)localStorage.removeItem(ix.shift());localStorage.setItem(CACHE_IX,JSON.stringify(ix))}catch(e){}};
 const pkey=n=>'lp_p:'+[n.st,n.owner].map(v=>clean(v).toUpperCase().replace(/[^A-Z0-9]+/g,' ').trim()).join('|');
 const whenStr=t=>{const d=new Date(t);return d.toLocaleDateString(undefined,{month:'short',day:'numeric',year:d.getFullYear()===new Date().getFullYear()?undefined:'numeric'})};
+// Links that open an address on whitepages.com, where the person signs in with their own account.
+const wpSlug=v=>clean(v).replace(/\s*(#|\b(STE|SUITE|SUIT|APT|UNIT)\b).*$/i,'').replace(/[^A-Za-z0-9 ]/g,' ').trim().replace(/\s+/g,'-');
+const wpLink=(st,city,state='GA')=>'https://www.whitepages.com/address/'+wpSlug(st)+'/'+(city?wpSlug(city)+'-':'')+state;
+// The owner's mailing address, when it isn't the property itself: "7742 SPALDING DR #374, NORCROSS, GA 30092"
+function mailParts(n){
+ const m=clean(n.mail).toUpperCase().match(/^(\d[^,]*?),\s*(?:[^,]*,\s*)??([A-Z][A-Z .'-]*?),?\s+([A-Z]{2}),?\s+\d{5}/);
+ return m&&streetKey(m[1])!==streetKey(n.st)?{st:m[1],city:m[2],state:m[3]}:null;
+}
 function phoneForm(n,ll){
  const box=$('#ph');
  if(!RELAY){box.innerHTML='<h3>Owner phone</h3><p class="note">Phone lookup isn’t switched on yet.</p>';return}
@@ -367,7 +375,7 @@ function phoneForm(n,ll){
  ${isCo?`<div class="co"><p style="margin:0"><b>The owner is a company:</b> ${esc(clean(n.owner))}</p>
   <p class="note" style="margin:6px 0 8px">To reach the person behind it, look the company up on the Georgia business search, find the registered agent or an officer, then put their name and address in <b>Look up a person</b> below.</p>
   <div class="acts" style="margin:0"><a class="btn ghost" href="https://ecorp.sos.ga.gov/BusinessSearch" target="_blank" rel="noopener">Open Georgia business search</a><button class="btn ghost" id="pcopy" type="button">Copy company name</button></div></div>`:''}
- <p class="note" style="margin:0">Each lookup is one tap and costs about 10 cents when it finds someone. No charge if nothing is found.</p>
+ <p class="note" style="margin:0">Each new lookup may use a paid search from your account. Opening a saved one again is free.</p>
  ${saved?'':`<label for="ppass">Password</label><input type="password" id="ppass" autocomplete="current-password"><label class="chk"><input type="checkbox" id="prem" checked> Remember on this phone</label>`}
  <h4>${isCo?'Who is tied to this property':'Look up the owner'}</h4>
  <label for="pst">Street address</label><input type="text" id="pst" value="${esc(clean(n.st))}">
@@ -399,7 +407,7 @@ function phoneForm(n,ll){
    if(!r.ok){out.innerHTML=`<p class="warn">${esc(j.error||'The lookup didn’t work. Try again in a minute.')}</p>`;return}
    if(!saved&&$('#prem')&&$('#prem').checked)store.set('pm_pass',pass);
    const ps=(j.persons||[]).filter(p=>p.phones&&p.phones.length||p.name);
-   if(!j.hit||!ps.length){out.innerHTML=`<p class="note">No phone number found for this ${byName?'person at that address':'address'}. You weren\u2019t charged.</p>`;return}
+   if(!j.hit||!ps.length){out.innerHTML=`<p class="note">No phone number found for this ${byName?'person at that address':'address'}.${j.source==='Whitepages'?'':' You weren\u2019t charged.'}</p>`;return}
    cacheSet(key,j);if(!byName)store.set(pkey(n),key);render(j,body,byName,0,()=>run(btn,label,body,byName,true));
   }catch(e){out.innerHTML='<p class="warn">Couldn\u2019t reach the lookup service. Check your signal and try again.</p>'}
   finally{['#pgo','#ngo'].forEach(s=>{const b=$(s);if(b)b.disabled=false});btn.textContent=label;out.scrollIntoView({block:'nearest'})}
@@ -408,8 +416,8 @@ function phoneForm(n,ll){
    const out=$('#pout');
    const owner=byName?body.first_name+' '+body.last_name:n.owner,mail=byName?'':n.mail;
    const ps=(j.persons||[]).filter(p=>p.phones&&p.phones.length||p.name);
-   const card=(x,tag)=>{const p=x.p;return `<div class="who${tag?' main':''}">${tag?`<span class="tag">${esc(tag)}</span>`:''}<b>${esc(p.name||'Unnamed')}${p.age?` <span class="ok">age ${esc(p.age)}</span>`:''}</b>${p.owner?'<span class="ok">Tracerfy lists them as an owner</span>':''}${p.deceased?' <span class="flag">Listed as deceased</span>':''}
-    ${tag&&x.why.length?`<p class="note" style="margin:2px 0 4px">${esc(['name','mail','owner'].filter(w=>x.why.includes(w)).map(w=>({name:'Name matches the county owner record',mail:'Mailing address matches the county record',owner:'Tracerfy lists them as an owner'})[w]).join('. '))}.</p>`:''}
+   const card=(x,tag)=>{const p=x.p;return `<div class="who${tag?' main':''}">${tag?`<span class="tag">${esc(tag)}</span>`:''}<b>${esc(p.name||'Unnamed')}${p.age?` <span class="ok">age ${esc(p.age)}</span>`:''}</b>${p.owner?`<span class="ok">${esc(j.source||'Tracerfy')} lists them as an owner</span>`:''}${p.deceased?' <span class="flag">Listed as deceased</span>':''}
+    ${tag&&x.why.length?`<p class="note" style="margin:2px 0 4px">${esc(['name','mail','owner'].filter(w=>x.why.includes(w)).map(w=>({name:'Name matches the county owner record',mail:'Mailing address matches the county record',owner:(j.source||'Tracerfy')+' lists them as an owner'})[w]).join('. '))}.</p>`:''}
     ${p.litigator?'<p class="warn">Tracerfy flags this person as someone who has sued over calls or texts. Be careful contacting them.</p>':''}
     ${sortPhones(p.phones).map((ph,k)=>`<div class="num"><a href="tel:+1${esc(ph.number.slice(-10))}">${esc(fmtPhone(ph.number))}</a>${isMobile(ph)?`<span class="ok">${k===0?'Mobile, try first':'Mobile'}</span>`:`<span class="flag gray">${esc(ph.type||'Other')}</span>`}${ph.dnc?'<span class="flag">Do Not Call list</span>':''}</div>`).join('')||'<p class="note">No phone numbers.</p>'}
     ${tag&&(p.emails||[]).length?`<p class="note" style="margin:4px 0 0">${p.emails.map(e=>`<a href="mailto:${esc(e)}">${esc(e)}</a>`).join('<br>')}</p>`:''}
@@ -419,7 +427,7 @@ function phoneForm(n,ll){
     +card(rk.top,rk.label)
     +(rk.fam.length?`<h3 style="margin:14px 0 0">Related to them</h3>${rk.fam.map(x=>card(x)).join('')}`:'')
     +(rk.others.length?`<h3 style="margin:14px 0 0">${rk.fam.length?'Others':'Other people'} tied to this address</h3>${rk.others.map(x=>card(x)).join('')}`:'')
-    +'<p class="note">From Tracerfy. Mobile numbers are listed first, then by Tracerfy’s own ranking, so numbers lower down are more likely old. Numbers on the Do Not Call list shouldn’t get sales calls or texts.</p>'
+    +(j.source==='Whitepages'?'<p class="note">From Whitepages. Mobile numbers are listed first. Whitepages doesn\u2019t say which numbers are on the Do Not Call list, so check before any sales calls or texts.</p>':'<p class="note">From Tracerfy. Mobile numbers are listed first, then by Tracerfy’s own ranking, so numbers lower down are more likely old. Numbers on the Do Not Call list shouldn’t get sales calls or texts.</p>')
     +`<div class="saved"><p class="note" style="margin:0">${savedAt?`Saved on this phone from ${esc(whenStr(savedAt))}. Showing it again cost nothing.`:'Saved on this phone, so opening this again won\u2019t charge you.'}</p><button class="btn ghost" type="button" id="again">Look up again</button></div>`;
    const ag=$('#again');ag.onclick=()=>{if(ag.dataset.sure){again()}else{ag.dataset.sure=1;ag.textContent='Tap again to confirm. This charges again';ag.classList.add('warnbtn')}};
    out.scrollIntoView({block:'nearest'});
@@ -445,7 +453,7 @@ function show(c,feat){
  const kv=n.kv.filter(([,v])=>clean(v)!=='');
  const raw=Object.entries(feat.properties||{}).filter(([k,v])=>clean(v)!==''&&!/shape|objectid|^_/i.test(k));
  const link=n.link&&n.link[1]?`<a class="btn ghost" href="${esc(n.link[1])}" target="_blank" rel="noopener">${esc(n.link[0])}</a>`:'';
- const ll=pick.getBounds().getCenter();
+ const ll=pick.getBounds().getCenter(),mp=mailParts(n);
  $('#det').innerHTML=`<span class="tag">${esc(c.name)} County</span>
  <h2>${esc(clean(n.addr)||'No street address on file')}</h2>
  <p class="own">${esc(clean(n.owner)||'Owner not listed')}</p>
@@ -454,10 +462,12 @@ function show(c,feat){
  <a class="btn sv" href="https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${ll.lat.toFixed(6)},${ll.lng.toFixed(6)}" target="_blank" rel="noopener">Open Street View nearby</a>
  <dl class="kv"><div><dt>Parcel ID</dt><dd>${esc(clean(n.pid))}</dd></div>${kv.map(([k,v])=>`<div><dt>${esc(k)}</dt><dd title="${esc(clean(v))}">${esc(clean(v))}</dd></div>`).join('')}</dl>
  <div class="acts"><button class="btn" id="cp">Copy parcel ID</button><a class="btn ghost" href="https://www.google.com/maps/search/?api=1&query=${ll.lat.toFixed(6)},${ll.lng.toFixed(6)}" target="_blank" rel="noopener">Directions</a>${link}</div>
- <div class="ph" id="ph"><button class="btn ghost" id="phbtn">Find owner phone</button></div>
+ ${clean(n.st)?`<div class="ph"><h3>Owner contact info</h3><div class="acts" style="margin:0"><a class="btn" id="wp" href="${esc(wpLink(n.st,n.city))}" target="_blank" rel="noopener">Open on Whitepages</a>${mp?`<a class="btn ghost" href="${esc(wpLink(mp.st,mp.city,mp.state))}" target="_blank" rel="noopener">Owner’s mailing address</a>`:''}</div></div>`:''}
+ <div class="ph" id="ph"><button class="btn ghost" id="phbtn">Find owner phone here</button></div>
  <details><summary>Everything the county lists (${raw.length})</summary><table>${raw.map(([k,v])=>`<tr><td>${esc(k)}</td><td>${esc(clean(v))}</td></tr>`).join('')}</table></details>
  ${n.note?`<p class="note">${esc(n.note)}</p>`:''}<p class="note">Source: ${esc(c.src||c.name+' County GIS')}. County records can lag recent sales by weeks.</p>`;
  $('#phbtn').onclick=()=>phoneForm(n,ll);
+ if(clean(n.st)&&!clean(n.city)){const a=$('#wp');townOf(ll).then(t=>{if(t.city&&a.isConnected)a.href=wpLink(n.st,t.city)})}
  if(n.st&&cacheGet(store.get(pkey(n))))$('#phbtn').textContent='Show saved owner phone (no charge)';
  $('#cp').onclick=async e=>{try{await navigator.clipboard.writeText(clean(n.pid));e.target.textContent='Copied'}catch(x){e.target.textContent=clean(n.pid)}};
  $('#sheet').classList.add('on');$('#sheet').scrollTop=0;

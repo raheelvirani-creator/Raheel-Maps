@@ -1,10 +1,14 @@
 # Cloudflare Worker for Raheel Maps: password check and owner phone lookup.
-# Secrets (PASSCODE, TRACERFY_KEY) are set in the Cloudflare dashboard, never here.
+# Secrets (PASSCODE, WHITEPAGES_KEY or TRACERFY_KEY) are set in the Cloudflare dashboard, never here.
 name = "raheel-maps"
 main = "worker/src/index.js"
 compatibility_date = "2026-11-01"
 workers_dev = true
 preview_urls = false
+
+[vars]
+ALLOWED_ORIGINS = "https://raheelvirani-creator.github.io"
+DAILY_LOOKUPS = "50"
 
 # Counts wrong passwords and daily lookups. Leave this in: the Worker won't answer without it.
 [[durable_objects.bindings]]

@@ -3,7 +3,8 @@
 // Answers only the map's own site, and only when the shared passcode is right.
 //
 // Secrets to set in Cloudflare (Settings > Variables and Secrets):
-//   TRACERFY_KEY  your Tracerfy API key
+//   WHITEPAGES_KEY  your Whitepages Pro API key (used first when it is set)
+//   TRACERFY_KEY  your Tracerfy API key (used when there is no Whitepages key)
 //   PASSCODE      the password you type to open the map
 // Plain variables:
 //   ALLOWED_ORIGINS  required: the website(s) your map is on, separated by commas (https://yourname.github.io)
@@ -95,6 +96,59 @@ async function sameText(a, b) {
 
 const clip = (v, n) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 
+// Whitepages Pro API. Written to accept small differences in field names, since their data can change.
+const listOf = v => (Array.isArray(v) ? v : v && typeof v === 'object' ? [v] : []);
+const addrText = a => typeof a === 'string' ? a : a ? (a.address || a.full_address || [a.street || a.line1, a.city, a.state_code || a.state, a.zip || a.zipcode].filter(Boolean).join(', ')) : '';
+function wpPerson(p, owner) {
+  return {
+    name: clip(p.name || p.full_name || [p.first_name, p.last_name].filter(Boolean).join(' '), 80),
+    owner,
+    deceased: p.is_dead === true,
+    litigator: false,
+    age: '',
+    mail: clip(addrText(listOf(p.current_addresses)[0] || (Array.isArray(p.current_addresses) ? p.current_addresses[0] : '')), 160),
+    emails: (Array.isArray(p.emails) ? p.emails : []).slice(0, 3).map(e => clip(typeof e === 'string' ? e : e && (e.email || e.address), 120)).filter(Boolean),
+    phones: (Array.isArray(p.phones) ? p.phones : []).slice(0, 6).map((ph, i) => ({
+      number: String((typeof ph === 'string' ? ph : ph && (ph.number || ph.phone)) ?? '').replace(/\D/g, '').slice(0, 15),
+      type: clip(ph && ph.type, 20),
+      dnc: false,
+      rank: i + 1,
+    })).filter(ph => ph.number),
+  };
+}
+async function whitepages(env, q) {
+  const base = (env.WHITEPAGES_BASE || 'https://api.whitepages.com').replace(/\/+$/, '');
+  const u = new URL(base + (q.name ? '/v1/person' : '/v2/property/'));
+  if (q.name) u.searchParams.set('name', q.name);
+  u.searchParams.set('street', q.address);
+  u.searchParams.set('city', q.city);
+  u.searchParams.set('state_code', q.state);
+  if (q.zip && !q.name) u.searchParams.set('zipcode', q.zip);
+  let r, data;
+  try {
+    r = await fetch(u, { headers: { 'X-Api-Key': env.WHITEPAGES_KEY, 'Accept': 'application/json' } });
+    data = await r.json().catch(() => null);
+  } catch { return { error: 'Could not reach Whitepages.', refund: true }; }
+  if (r.status === 404) return { persons: [] };
+  if (!r.ok) {
+    return { refund: true, error: r.status === 401 || r.status === 403 ? 'Whitepages did not accept the key.'
+      : r.status === 402 ? 'Your Whitepages searches have run out.'
+      : r.status === 429 ? 'Whitepages says the search limit is reached. Try again later.'
+      : 'Whitepages answered with an error (' + r.status + ').' };
+  }
+  let found;
+  if (q.name) {
+    const list = Array.isArray(data) ? data : listOf(data && (data.results || data.result || data.persons));
+    found = list.map(p => wpPerson(p, false));
+  } else {
+    const d = (data && data.result) || data || {}, own = d.ownership_info || {};
+    found = [...listOf(own.person_owners || d.owners).map(p => wpPerson(p, true)), ...listOf(d.residents).map(p => wpPerson(p, false))];
+  }
+  const seen = new Set();                 // an owner who lives there is listed twice: keep the owner entry
+  const persons = found.filter(p => { const k = p.name.toUpperCase(); if (!k || seen.has(k)) return false; seen.add(k); return true; }).slice(0, 12);
+  return { persons };
+}
+
 export default {
   async fetch(request, env) {
     const origin = request.headers.get('Origin') || '';
@@ -104,7 +158,7 @@ export default {
 
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(origin, allowed) });
     if (url.pathname === '/' && request.method === 'GET') {
-      return json({ ok: true, ready: Boolean(env.TRACERFY_KEY && env.PASSCODE && env.GUARD && allowed.length) }, 200, origin);
+      return json({ ok: true, ready: Boolean((env.WHITEPAGES_KEY || env.TRACERFY_KEY) && env.PASSCODE && env.GUARD && allowed.length) }, 200, origin);
     }
     const isCheck = url.pathname === '/check', isLookup = url.pathname === '/lookup';
     if ((!isCheck && !isLookup) || request.method !== 'POST') return json({ error: 'Not found' }, 404, origin);
@@ -118,7 +172,7 @@ export default {
     if (!(await sameText(pass, env.PASSCODE))) return json({ error: 'Wrong password.' }, 401, origin);
     await guard(env, 'clear', net);
     if (isCheck) return json({ ok: true }, 200, origin);
-    if (!env.TRACERFY_KEY) return json({ error: 'Phone lookup is not set up yet: the Tracerfy key is missing.' }, 503, origin);
+    if (!env.WHITEPAGES_KEY && !env.TRACERFY_KEY) return json({ error: 'Phone lookup is not set up yet: add a Whitepages or Tracerfy key.' }, 503, origin);
 
     let body;
     try { body = await request.json(); } catch { return json({ error: 'Bad request.' }, 400, origin); }
@@ -129,6 +183,13 @@ export default {
 
     const max = env.DAILY_LOOKUPS ? Math.max(0, Number(env.DAILY_LOOKUPS) || 0) : 50, day = today();
     if (!(await guard(env, 'spend', day, max))) return json({ error: 'Today\u2019s limit of ' + max + ' lookups is used up. It resets at midnight.' }, 429, origin);
+
+    if (env.WHITEPAGES_KEY) {
+      const w = await whitepages(env, { address, city, state, zip, name: byName ? first_name + ' ' + last_name : '' });
+      if (w.refund) await guard(env, 'refund', day);
+      if (w.error) return json({ error: w.error }, 502, origin);
+      return json({ hit: w.persons.length > 0, source: 'Whitepages', persons: w.persons }, 200, origin);
+    }
 
     const base = (env.TRACERFY_BASE || 'https://tracerfy.com/v1/api').replace(/\/+$/, '');
     let r, data;
@@ -171,6 +232,6 @@ export default {
         rank: Number(ph.rank) || 0,
       })).filter(ph => ph.number),
     }));
-    return json({ hit: data.hit === true, credits: Number(data.credits_deducted) || 0, persons }, 200, origin);
+    return json({ hit: data.hit === true, source: 'Tracerfy', persons }, 200, origin);
   },
 };
