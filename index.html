@@ -451,7 +451,7 @@ function show(c,feat){
  <p class="own">${esc(clean(n.owner)||'Owner not listed')}</p>
  <p class="mail">${n.mail?'Mails to '+esc(n.mail):''}</p>
  <div class="photo" id="photo" role="img" aria-label="Aerial photo of this property"></div>
- <a class="btn sv" href="https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${ll.lat.toFixed(6)},${ll.lng.toFixed(6)}" target="_blank" rel="noopener">See the front in Street View</a>
+ <a class="btn sv" href="https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${ll.lat.toFixed(6)},${ll.lng.toFixed(6)}" target="_blank" rel="noopener">Open Street View nearby</a>
  <dl class="kv"><div><dt>Parcel ID</dt><dd>${esc(clean(n.pid))}</dd></div>${kv.map(([k,v])=>`<div><dt>${esc(k)}</dt><dd title="${esc(clean(v))}">${esc(clean(v))}</dd></div>`).join('')}</dl>
  <div class="acts"><button class="btn" id="cp">Copy parcel ID</button><a class="btn ghost" href="https://www.google.com/maps/search/?api=1&query=${ll.lat.toFixed(6)},${ll.lng.toFixed(6)}" target="_blank" rel="noopener">Directions</a>${link}</div>
  <div class="ph" id="ph"><button class="btn ghost" id="phbtn">Find owner phone</button></div>
